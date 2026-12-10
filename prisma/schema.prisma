@@ -1,0 +1,155 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  admin
+  user
+}
+
+enum AccountStatus {
+  active
+  deactivated
+}
+
+enum AvatarMaterial {
+  raw_clay
+  carrara_marble
+  antique_bronze
+  polished_gold
+}
+
+model User {
+  id                   String         @id @default(uuid())
+  googleId             String?        @unique // Google's stable account id ("sub"), set on first sign-in
+  email                String         @unique // always stored lowercase
+  username             String         @unique // always stored lowercase
+  passwordHash         String?
+  role                 Role           @default(user)
+  accountStatus        AccountStatus  @default(active)
+  avatarMaterial       AvatarMaterial @default(antique_bronze)
+  heightCm             Float? // null until onboarding collects it
+  streakCount          Int            @default(0)
+  lastWorkoutAt        DateTime?
+  lastWorkoutLocalDate String? // 'YYYY-MM-DD' in the user's own timezone
+  createdAt            DateTime       @default(now()) @map("created_at")
+  updatedAt            DateTime       @updatedAt
+  lastLogin            DateTime?      @map("last_login")
+  tokenVersion         Int            @default(0) // bump to revoke every refresh token (deactivation, "log out everywhere")
+
+  measurements Measurement[]
+  progressions Progression[]
+  sessions     WorkoutSession[]
+  plans        CommitmentPlan[]
+}
+
+// History of body measurements. "Current" measurements = the newest row.
+model Measurement {
+  id                String   @id @default(uuid())
+  userId            String
+  chest             Float
+  waist             Float
+  arms              Float
+  thighs            Float
+  calves            Float
+  bodyFatPercentage Float?
+  morphWeights      Json // { morph_chest: 0.52, ... } computed server-side
+  createdAt         DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+// One row per user per ladder (6 ladders: pectorals, deltoids, pull/primary, pull/horizontal, legs, core).
+model Progression {
+  id              String @id @default(uuid())
+  userId          String
+  region          String
+  subLadder       String @default("primary")
+  currentStage    Int
+  stageName       String
+  bestVolume      Int    @default(0)
+  bestHoldSeconds Float  @default(0)
+  consecutiveMet  Int    @default(0)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, region, subLadder])
+  @@index([region, subLadder, currentStage])
+}
+
+// Reference data: the 42 ladder stages. id = "<region>_<subLadder>_stage<N>".
+// Media is stored as Cloudinary public IDs; URLs are built from them.
+model Exercise {
+  id                 String   @id
+  region             String
+  subLadder          String   @default("primary")
+  stage              Int
+  name               String
+  mediaType          String   @default("images") // "images" | "video"
+  videoPublicId      String?
+  imagePublicIds     String[]
+  targetSets         Int      @default(3)
+  targetRepsMin      Int?
+  targetRepsMax      Int?
+  targetHoldSeconds  Int?
+  defaultRestSeconds Int      @default(60)
+  nextStage          Int?
+
+  @@unique([region, subLadder, stage])
+}
+
+model WorkoutSession {
+  id              String   @id @default(uuid())
+  userId          String
+  localDate       String
+  region          String
+  subLadder       String
+  stage           Int
+  exerciseName    String
+  sets            Json
+  totalVolumeReps Int
+  durationSeconds Int
+  warmupStatus    String // "completed" | "skipped"
+  targetMet       Boolean
+  createdAt       DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model CommitmentPlan {
+  id                   String   @id @default(uuid())
+  userId               String
+  planType             String // pectorals | deltoids | pull | legs | core | full_body
+  status               String   @default("active") // active | completed | abandoned
+  startLocalDate       String
+  daysCompleted        Int[]
+  notificationsEnabled Boolean  @default(false)
+  notificationTime     String   @default("07:00")
+  timezone             String?
+  pushSubscription     Json?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+}
+
+model AdminAction {
+  id        String   @id @default(uuid())
+  actorId   String
+  action    String
+  target    String?
+  details   Json?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
